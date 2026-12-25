@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>家計簿 接続テスト</title>
+<style>
+ body{font-family:system-ui,sans-serif;max-width:32rem;margin:0 auto;padding:1rem;line-height:1.6}
+ input,button{font-size:16px;padding:.6rem;width:100%;box-sizing:border-box;margin:.25rem 0}
+ pre{white-space:pre-wrap;word-break:break-all;border:1px solid #888;padding:.5rem;font-size:13px}
+</style>
+</head>
+<body>
+<h1>OneDrive接続テスト</h1>
+<label>クライアントID<input id="cid" autocomplete="off" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></label>
+<p>登録するリダイレクトURI:<br><code id="uri"></code></p>
+<button id="login">1. サインイン</button>
+<button id="write">2. CSVを書き込む</button>
+<button id="read">3. CSVを読み戻す</button>
+<button id="logout">サインアウト</button>
+<pre id="log"></pre>
+<script src="msal-browser.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
