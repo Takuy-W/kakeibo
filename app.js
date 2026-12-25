@@ -337,9 +337,15 @@ function addAccount(d, cat, gcode, name) {
 const used = (code, sub) => data.entries.some(e => e.lines.some(l => l.code === code && (sub === undefined || l.sub === sub)));
 
 /* ---------- 画面の共通部品 ---------- */
-function accountOptions(selected) {
+// 行の中分類の絞り込み。未操作の行は、選択済みの科目の中分類を表示する
+const lineGroup = l => l.group ?? acc(l.code)?.gcode ?? "";
+const groupFilterOptions = selected => {
+  const groups = new Map(data.accounts.filter(a => !a.hidden || lineGroup({ code: a.code }) === selected).map(a => [a.gcode, a.group]));
+  return `<option value="">すべて</option>` + [...groups].map(([code, name]) => `<option value="${code}" ${code === selected ? "selected" : ""}>${esc(name)}</option>`).join("");
+};
+function accountOptions(selected, only = "") {
   return `<option value="">科目を選ぶ</option>` + CATS.map(cat => {
-    const list = data.accounts.filter(a => a.cat === cat && (!a.hidden || a.code === selected));
+    const list = data.accounts.filter(a => a.cat === cat && (!only || a.gcode === only) && (!a.hidden || a.code === selected));
     return list.length ? `<optgroup label="${cat}">${list.map(a => `<option value="${a.code}" ${a.code === selected ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</optgroup>` : "";
   }).join("");
 }
@@ -373,7 +379,8 @@ function viewEntry() {
   if (!data.accounts.length) { main.innerHTML = `<p>先に「科目」タブで勘定科目を登録してください。</p>`; return; }
   const side = (key, label) => `<div class="card"><b>${label}</b>${form[key].map((l, i) => `
     <div class="line" data-side="${key}" data-i="${i}">
-      <select data-f="code" aria-label="${label}の科目">${accountOptions(l.code)}</select>
+      <select data-f="group" aria-label="${label}の中分類">${groupFilterOptions(lineGroup(l))}</select>
+      <select data-f="code" aria-label="${label}の科目">${accountOptions(l.code, lineGroup(l))}</select>
       <select data-f="sub" aria-label="補助科目">${subOptions(l.code, l.sub)}</select>
       <input data-f="amt" class="amt" inputmode="numeric" placeholder="金額" value="${esc(l.amt)}">
       <button data-del ${form[key].length === 1 ? "disabled" : ""} aria-label="行を削除">×</button>
@@ -390,6 +397,11 @@ function viewEntry() {
   $("#memo").oninput = e => { form.memo = e.target.value; keepDraft(); };
   main.querySelectorAll(".line").forEach(row => {
     const { side: s, i } = row.dataset, l = form[s][i];
+    row.querySelector('[data-f="group"]').onchange = e => {
+      l.group = e.target.value;
+      if (l.code && l.group && acc(l.code)?.gcode !== l.group) { l.code = ""; l.sub = ""; row.querySelector('[data-f="sub"]').innerHTML = subOptions("", ""); }
+      row.querySelector('[data-f="code"]').innerHTML = accountOptions(l.code, l.group); keepDraft();
+    };
     row.querySelector('[data-f="code"]').onchange = e => { l.code = e.target.value; l.sub = ""; row.querySelector('[data-f="sub"]').innerHTML = subOptions(l.code, ""); keepDraft(); };
     row.querySelector('[data-f="sub"]').onchange = e => { l.sub = e.target.value; keepDraft(); };
     row.querySelector('[data-f="amt"]').oninput = e => {
