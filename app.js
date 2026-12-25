@@ -48,12 +48,24 @@ async function graph(options = {}) {
   return res;
 }
 
+// アプリ用フォルダは、呼び出すまで作られないことがあるため、書き込み前に確認する
+async function ensureFolder() {
+  const auth = { Authorization: "Bearer " + await token() };
+  const base = "https://graph.microsoft.com/v1.0/me/drive/special/approot";
+  for (const [name, url] of [["approot", base], ["approot/children", base + "/children"]]) {
+    const res = await fetch(url, { headers: auth });
+    log("フォルダ確認 " + name + ": HTTP " + res.status);
+    if (res.ok) return;
+  }
+}
+
 const on = (id, fn) => $(id).addEventListener("click", () =>
   fn().catch(e => log("エラー: " + (e.errorCode || "") + " " + e.message)));
 
 on("login", async () => { const c = await init(); await c.loginRedirect({ scopes }); });
 on("write", async () => {
   const csv = "\uFEFF日時,メモ\r\n" + new Date().toISOString() + ",接続テスト\r\n";
+  await ensureFolder();
   await graph({ method: "PUT", headers: { "Content-Type": "text/csv" }, body: csv });
   log("書き込みに成功しました");
 });
