@@ -235,7 +235,7 @@ function nextSub(d, a) {
   return pad(n);
 }
 function parseMaster(book, d) {
-  const accounts = [], errors = [], names = new Map(DEFAULT_GROUPS);
+  const accounts = [], errors = [], names = new Map();
   let filled = false;
   const table = sheet => {
     const rows = book[sheet];
