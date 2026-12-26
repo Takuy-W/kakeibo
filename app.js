@@ -19,7 +19,8 @@ const load = k => { try { return localStorage.getItem(k) || ""; } catch { return
 const store = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 const say = m => { $("#msg").textContent = m; };
 const pad = n => String(n).padStart(2, "0");
-const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+// 端末の設定にかかわらず、日本時間の今日(YYYY-MM-DD)
+const today = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(new Date());
 
 let client, data, etag = null, masterTag = null, masterErrors = [], tab = "entry", busy = false;
 
@@ -363,7 +364,7 @@ function render() {
 
 /* ---------- 仕訳入力 ---------- */
 const blankLine = () => ({ code: "", sub: "", amt: "", typed: false });
-const blankForm = date => ({ no: null, date: date || (today() < START ? START : today()), memo: "", D: [blankLine()], C: [blankLine()] });
+const blankForm = date => ({ no: null, date: date || (today() < START ? START : today()), day: today(), memo: "", D: [blankLine()], C: [blankLine()] });
 let form;
 const total = side => form[side].reduce((s, l) => s + (num(l.amt) || 0), 0);
 const keepDraft = () => store("draft", JSON.stringify(form));
@@ -375,6 +376,9 @@ function autofill() {
 }
 function viewEntry() {
   if (!form) { try { form = JSON.parse(load("draft")); } catch {} if (!form?.D) form = blankForm(); }
+  // 入力途中の内容がなく日付が変わっていれば、今日の日付に戻す
+  const empty = !form.no && !form.memo && [...form.D, ...form.C].every(l => !l.code && !l.amt);
+  if (empty && form.day !== today()) form = blankForm();
   const main = $("main");
   if (!data.accounts.length) { main.innerHTML = `<p>先に「科目」タブで勘定科目を登録してください。</p>`; return; }
   const side = (key, label) => `<div class="card"><b>${label}</b>${form[key].map((l, i) => `
@@ -596,18 +600,19 @@ function viewOpening() {
     const l = old?.lines.find(x => x.code === a.code && x.sub === sub);
     return l ? ((l.side === "D") === (a.cat === "資産") ? l.amt : -l.amt) : "";
   };
-  const items = data.accounts.filter(a => a.cat === "資産" || a.cat === "負債").flatMap(a =>
+  const items = data.accounts.filter(a => a.cat === "資産" || a.cat === "負債" || (a.cat === "純資産" && a.name !== EQUITY)).flatMap(a =>
     a.subs.length
       ? [...a.subs.map(s => ({ a, sub: s.code, label: a.name + " / " + s.name })), ...(value(a, "") !== "" ? [{ a, sub: "", label: a.name + " / 補助なし" }] : [])]
       : [{ a, sub: "", label: a.name }]);
   $("main").innerHTML = `<h2>期首残高(${slash(START)})</h2>
     ${items.length ? "" : "<p>先に資産・負債の科目を登録してください。</p>"}
+    <p class="muted">${EQUITY}は入力不要です。差額が自動で入ります。</p>
     ${items.map(({ a, sub, label }, i) => `<label>${a.cat}:${esc(label)}<input class="amt" inputmode="numeric" data-i="${i}" value="${value(a, sub)}"></label>`).join("")}
     <p id="sum"></p><button class="primary" id="save">期首残高を保存</button>`;
   const read = () => items.map((it, i) => ({ ...it, v: num($(`[data-i="${i}"]`).value) }));
   const sum = () => {
     const r = read(), t = cat => r.filter(x => x.a.cat === cat).reduce((s, x) => s + (x.v || 0), 0);
-    $("#sum").textContent = `資産 ${yen(t("資産"))} / 負債 ${yen(t("負債"))} / ${EQUITY} ${yen(t("資産") - t("負債"))}`;
+    $("#sum").textContent = `資産 ${yen(t("資産"))} / 負債 ${yen(t("負債"))} / 純資産(${EQUITY}以外) ${yen(t("純資産"))} / ${EQUITY} ${yen(t("資産") - t("負債") - t("純資産"))}`;
   };
   sum();
   document.querySelectorAll("[data-i]").forEach(i => i.oninput = sum);
