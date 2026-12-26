@@ -696,7 +696,7 @@ function viewAccounts() {
 }
 
 /* ---------- 期首残高 ---------- */
-const EQUITY = "元入金";
+const EQUITY = "可処分所得";
 function viewOpening() {
   const old = data.entries.find(e => e.opening);
   const value = (a, sub) => {
