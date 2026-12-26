@@ -12,6 +12,22 @@ const HEAD = {
   補助科目: ["科目コード", "補助コード", "補助科目名", "表示順", "非表示"]
 };
 const $ = s => document.querySelector(s);
+// 入力欄の金額を3桁区切りにする(数字として読めない途中の入力は、そのまま)
+const fmtAmt = v => { const s = String(v ?? ""), n = num(s); return s.trim() === "" || Number.isNaN(n) ? s : n.toLocaleString("ja-JP"); };
+function formatWhileTyping(e) {
+  const el = e.target;
+  if (e.isComposing || !el.matches?.("input.amt")) return;
+  const next = fmtAmt(el.value);
+  if (next === el.value) return;
+  // カンマが増減しても、カーソルを同じ数字の後ろに保つ
+  const digits = el.value.slice(0, el.selectionStart).normalize("NFKC").replace(/[^\d-]/g, "").length;
+  el.value = next;
+  let pos = 0;
+  for (let n = 0; pos < next.length && n < digits; pos++) if (/[\d-]/.test(next[pos])) n++;
+  el.setSelectionRange(pos, pos);
+}
+document.addEventListener("input", formatWhileTyping, true);
+document.addEventListener("compositionend", formatWhileTyping, true);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const yen = n => n.toLocaleString("ja-JP");
 const num = v => { const s = String(v).normalize("NFKC").replace(/[,\s円]/g, ""); return /^-?\d+$/.test(s) ? Number(s) : s === "" ? 0 : NaN; };
@@ -400,7 +416,7 @@ function viewEntry() {
       <select data-f="group" aria-label="${label}の中分類">${groupFilterOptions(lineGroup(l))}</select>
       <select data-f="code" aria-label="${label}の科目">${accountOptions(l.code, lineGroup(l))}</select>
       <select data-f="sub" aria-label="補助科目">${subOptions(l.code, l.sub)}</select>
-      <input data-f="amt" class="amt" inputmode="numeric" placeholder="金額" value="${esc(l.amt)}">
+      <input data-f="amt" class="amt" inputmode="numeric" placeholder="金額" value="${esc(fmtAmt(l.amt))}">
       <button data-del ${form[key].length === 1 ? "disabled" : ""} aria-label="行を削除">×</button>
     </div>`).join("")}<button data-add="${key}">+ 行を追加</button></div>`;
   main.innerHTML = `<h2>${form.no ? "仕訳の修正 No." + form.no : "仕訳入力"}</h2>
@@ -426,7 +442,7 @@ function viewEntry() {
     row.querySelector('[data-f="sub"]').onchange = e => { l.sub = e.target.value; keepDraft(); };
     row.querySelector('[data-f="amt"]').oninput = e => {
       l.amt = e.target.value; l.typed = e.target.value !== ""; autofill();
-      main.querySelectorAll(".line").forEach(r => { const inp = r.querySelector('[data-f="amt"]'); if (inp !== e.target) inp.value = form[r.dataset.side][r.dataset.i].amt; });
+      main.querySelectorAll(".line").forEach(r => { const inp = r.querySelector('[data-f="amt"]'); if (inp !== e.target) inp.value = fmtAmt(form[r.dataset.side][r.dataset.i].amt); });
       diff(); keepDraft();
     };
     row.querySelector("[data-del]").onclick = () => { form[s].splice(i, 1); autofill(); keepDraft(); render(); };
@@ -600,7 +616,7 @@ function viewSettle() {
     $("#settle").disabled = bad() || !d || d !== c;
   };
   rows.forEach(r => {
-    r.box.onchange = () => { r.input.value = r.box.checked ? r.x.rest : ""; sum(); };
+    r.box.onchange = () => { r.input.value = r.box.checked ? fmtAmt(r.x.rest) : ""; sum(); };
     r.input.oninput = () => { r.box.checked = num(r.input.value) === r.x.rest; sum(); };
   });
   sum();
@@ -694,7 +710,7 @@ function viewOpening() {
   $("main").innerHTML = `<h2>期首残高(${slash(START)})</h2>
     ${items.length ? "" : "<p>先に資産・負債の科目を登録してください。</p>"}
     <p class="muted">${EQUITY}は入力不要です。差額が自動で入ります。</p>
-    ${items.map(({ a, sub, label }, i) => `<label>${a.cat}:${esc(label)}<input class="amt" inputmode="numeric" data-i="${i}" value="${value(a, sub)}"></label>`).join("")}
+    ${items.map(({ a, sub, label }, i) => `<label>${a.cat}:${esc(label)}<input class="amt" inputmode="numeric" data-i="${i}" value="${fmtAmt(value(a, sub))}"></label>`).join("")}
     <p id="sum"></p><button class="primary" id="save">期首残高を保存</button>`;
   const read = () => items.map((it, i) => ({ ...it, v: num($(`[data-i="${i}"]`).value) }));
   const sum = () => {
