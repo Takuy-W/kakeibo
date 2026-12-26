@@ -386,11 +386,13 @@ function viewEntry() {
       <button data-del ${form[key].length === 1 ? "disabled" : ""} aria-label="行を削除">×</button>
     </div>`).join("")}<button data-add="${key}">+ 行を追加</button></div>`;
   main.innerHTML = `<h2>${form.no ? "仕訳の修正 No." + form.no : "仕訳入力"}</h2>
+    ${form.no ? "" : presetPicker()}
     <label>日付<input type="date" id="date" min="${START}" value="${esc(form.date)}"></label>
     <label>メモ<input id="memo" value="${esc(form.memo)}"></label>
     ${side("D", "借方")}${side("C", "貸方")}<p id="diff"></p>
     <button class="primary" id="save">${form.no ? "更新" : "登録"}</button>
-    <button id="clear">${form.no ? "修正をやめる" : "入力をクリア"}</button>`;
+    <button id="clear">${form.no ? "修正をやめる" : "入力をクリア"}</button>
+    <button id="preset-save">この内容を定型仕訳に登録</button>`;
   const diff = () => { $("#diff").textContent = `借方 ${yen(total("D"))} / 貸方 ${yen(total("C"))} / 差額 ${yen(total("D") - total("C"))}`; };
   diff();
   $("#date").oninput = e => { form.date = e.target.value; keepDraft(); };
@@ -419,6 +421,54 @@ function viewEntry() {
   });
   $("#clear").onclick = () => { const back = form.no; form = blankForm(); keepDraft(); if (back) tab = "list"; say(""); render(); };
   $("#save").onclick = saveEntry;
+  $("#preset-save").onclick = savePreset;
+  if ($("#preset")) {
+    $("#preset").onchange = e => applyPreset(e.target.value);
+    $("#preset-del").onclick = () => removePreset($("#preset").value);
+  }
+}
+
+/* ---------- 定型仕訳(data.recurring に保存し、選んで入力欄に呼び出す) ---------- */
+const presets = () => data.recurring ?? [];
+const presetPicker = () => !presets().length ? "" : `<div class="row"><select id="preset" class="grow" aria-label="定型仕訳">
+  <option value="">定型仕訳から入力</option>${presets().map(p => `<option value="${esc(p.name)}" ${p.name === form.preset ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
+  </select><button id="preset-del">この定型を削除</button></div>`;
+function applyPreset(name) {
+  const p = presets().find(x => x.name === name);
+  if (!p) return;
+  form = { ...blankForm(form.date), memo: p.memo, preset: p.name };
+  let missing = false;
+  for (const side of ["D", "C"]) {
+    const lines = p.lines.filter(l => l.side === side).map(l => {
+      const ok = !l.code || acc(l.code);
+      if (!ok) missing = true;
+      return { code: ok ? l.code : "", sub: ok && acc(l.code)?.subs.some(s => s.code === l.sub) ? l.sub : "", amt: l.amt || "", typed: !!l.amt };
+    });
+    if (lines.length) form[side] = lines;
+  }
+  autofill(); keepDraft();
+  say(missing ? "定型仕訳の科目の一部が見つかりません。科目を選び直してください" : ""); render();
+}
+async function savePreset() {
+  const name = prompt("定型仕訳の名前", form.preset || form.memo)?.trim();
+  if (!name) return;
+  if (presets().some(p => p.name === name) && !confirm(`定型仕訳「${name}」を上書きします`)) return;
+  // 自動で入った金額は保存しない
+  const lines = ["D", "C"].flatMap(side => form[side].map(l => ({ side, code: l.code, sub: l.sub, amt: l.typed ? num(l.amt) || "" : "" })));
+  if (!lines.some(l => l.code)) return say("科目を選んでから登録してください");
+  const item = { name, memo: form.memo, lines };
+  const ok = await commit(d => {
+    d.recurring ??= [];
+    const i = d.recurring.findIndex(p => p.name === name);
+    if (i >= 0) d.recurring[i] = item; else d.recurring.push(item);
+  });
+  if (ok) { form.preset = name; keepDraft(); render(); }
+}
+async function removePreset(name) {
+  if (!name) return say("削除する定型仕訳を選んでください");
+  if (!confirm(`定型仕訳「${name}」を削除します(登録済みの仕訳は残ります)`)) return;
+  const ok = await commit(d => { d.recurring = d.recurring.filter(p => p.name !== name); });
+  if (ok) { delete form.preset; keepDraft(); render(); }
 }
 async function saveEntry() {
   const lines = [];
