@@ -313,11 +313,25 @@ const csv = rows => "\uFEFF" + rows.map(r => r.map(v => /[",\r\n]/.test(v) ? `"$
 const acc = code => data.accounts.find(a => a.code === code);
 const subName = (code, sub) => acc(code)?.subs.find(s => s.code === sub)?.name ?? "";
 const slash = d => d.replaceAll("-", "/");
+// 消込は行ごとに「消込日(yyyymmdd)」と「消込金額」の組を並べて出力する。空きは 99999999 と 0
+const SLOTS = 12;
+function settleColumns(no, i) {
+  const byDate = new Map();
+  for (const s of settlements()) for (const x of s.items) if (x.no === no && x.i === i) {
+    const day = s.date.replaceAll("-", "");
+    byDate.set(day, (byDate.get(day) ?? 0) + x.amt);
+  }
+  const list = [...byDate].sort();
+  // 12回を超えて分割した分は、最後の枠にまとめて最新の日付にする
+  if (list.length > SLOTS) { const tail = list.splice(SLOTS - 1); list.push([tail.at(-1)[0], tail.reduce((t, x) => t + x[1], 0)]); }
+  return [...Array.from({ length: SLOTS }, (_, k) => list[k]?.[0] ?? "99999999"), ...Array.from({ length: SLOTS }, (_, k) => list[k]?.[1] ?? 0)];
+}
 function journalRows() {
-  const rows = [["日付", "仕訳番号", "借貸", "科目コード", "科目名", "補助コード", "補助科目名", "金額", "貸借差額", "メモ"]];
+  const nums = Array.from({ length: SLOTS }, (_, k) => k + 1);
+  const rows = [["日付", "仕訳番号", "借貸", "科目コード", "科目名", "補助コード", "補助科目名", "金額", "貸借差額", "メモ", ...nums.map(n => "消込日" + n), ...nums.map(n => "消込額" + n)]];
   for (const e of [...data.entries].sort((a, b) => a.date.localeCompare(b.date) || a.no - b.no))
-    for (const l of e.lines)
-      rows.push([slash(e.date), String(e.no).padStart(6, "0"), l.side === "D" ? "借方" : "貸方", l.code, acc(l.code)?.name ?? "", l.sub, subName(l.code, l.sub), l.amt, l.side === "D" ? l.amt : -l.amt, e.memo]);
+    for (const [i, l] of e.lines.entries())
+      rows.push([slash(e.date), String(e.no).padStart(6, "0"), l.side === "D" ? "借方" : "貸方", l.code, acc(l.code)?.name ?? "", l.sub, subName(l.code, l.sub), l.amt, l.side === "D" ? l.amt : -l.amt, e.memo, ...settleColumns(e.no, i)]);
   return rows;
 }
 async function exportCsv() {
@@ -355,11 +369,11 @@ function subOptions(code, selected) {
   return `<option value="">補助なし</option>` + subs.map(s => `<option value="${s.code}" ${s.code === selected ? "selected" : ""}>${esc(s.name)}</option>`).join("");
 }
 function render() {
-  const tabs = [["entry", "仕訳入力"], ["list", "一覧"], ["accounts", "科目"], ["opening", "期首残高"], ["settings", "設定"]];
+  const tabs = [["entry", "仕訳入力"], ["list", "一覧"], ["settle", "消込"], ["accounts", "科目"], ["opening", "期首残高"], ["settings", "設定"]];
   $("#app").innerHTML = `<nav>${tabs.map(([k, v]) => `<button data-tab="${k}" aria-current="${tab === k}">${v}</button>`).join("")}</nav><main></main>`;
   document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab; say(""); render(); });
   if (masterErrors.length) $("nav").insertAdjacentHTML("afterend", `<div class="card"><b>科目マスタ.xlsx を直してください(直るまで保存できません)</b><pre style="white-space:pre-wrap">${esc(masterErrors.join("\n"))}</pre></div>`);
-  ({ entry: viewEntry, list: viewList, accounts: viewAccounts, opening: viewOpening, settings: viewSettings })[tab]();
+  ({ entry: viewEntry, list: viewList, settle: viewSettle, accounts: viewAccounts, opening: viewOpening, settings: viewSettings })[tab]();
 }
 
 /* ---------- 仕訳入力 ---------- */
@@ -489,6 +503,7 @@ async function saveEntry() {
     if (no) {
       const e = d.entries.find(x => x.no === no);
       if (!e) throw new Error("この仕訳は削除されています");
+      if ((d.settlements ?? []).some(s => s.items.some(x => x.no === no))) throw new Error("消込がある仕訳は変更できません");
       Object.assign(e, { date, memo, lines });
     } else d.entries.push({ no: d.nextNo++, date, memo, lines });
   });
@@ -517,13 +532,16 @@ function viewList() {
       <div class="row"><button data-edit>修正</button><button data-remove>削除</button><span class="muted">No.${e.no}</span></div></div>`).join("") || "<p>該当する仕訳はありません</p>";
     document.querySelectorAll("[data-no]").forEach(card => {
       const e = data.entries.find(x => x.no === Number(card.dataset.no));
+      const locked = () => isSettled(e.no) && (say("消込がある仕訳は変更できません。先に「消込」タブで解除してください"), true);
       card.querySelector("[data-edit]").onclick = () => {
+        if (!e.opening && locked()) return;
         if (e.opening) { tab = "opening"; return render(); }
         const make = side => e.lines.filter(l => l.side === side).map(l => ({ code: l.code, sub: l.sub, amt: l.amt, typed: true }));
         form = { no: e.no, date: e.date, memo: e.memo, D: make("D"), C: make("C") };
         keepDraft(); tab = "entry"; say(""); render();
       };
       card.querySelector("[data-remove]").onclick = async () => {
+        if (locked()) return;
         if (!confirm(`${slash(e.date)} の仕訳(No.${e.no})を削除します。元に戻せません。`)) return;
         if (await commit(d => { d.entries = d.entries.filter(x => x.no !== e.no); })) {
           if (form?.no === e.no) { form = blankForm(); keepDraft(); }
@@ -540,6 +558,75 @@ function viewList() {
   $("#fcode").onchange = e => { filter.code = e.target.value; filter.sub = ""; render(); };
   $("#fsub").onchange = e => { filter.sub = e.target.value; draw(); };
   $("#ftext").oninput = e => { filter.text = e.target.value; draw(); };
+}
+
+/* ---------- 消込 ---------- */
+// 仕訳の行は「仕訳番号」と「行の位置」で指す。消込がある仕訳は修正・削除できないので、位置はずれない
+const settlements = () => data.settlements ?? [];
+const isSettled = no => settlements().some(s => s.items.some(x => x.no === no));
+const settledAmt = (no, i) => settlements().flatMap(s => s.items).reduce((t, x) => t + (x.no === no && x.i === i ? x.amt : 0), 0);
+const openLines = (d, code, sub) => d.entries.flatMap(e => e.lines.map((l, i) => ({ e, l, i })))
+  .filter(x => x.l.code === code && x.l.sub === sub)
+  .map(x => ({ ...x, rest: x.l.amt - (d.settlements ?? []).flatMap(s => s.items).reduce((t, y) => t + (y.no === x.e.no && y.i === x.i ? y.amt : 0), 0) }))
+  .filter(x => x.rest > 0)
+  .sort((a, b) => a.e.date.localeCompare(b.e.date) || a.e.no - b.e.no);
+const pick = { code: "", sub: "" };
+function viewSettle() {
+  const usable = data.accounts.filter(a => ["資産", "負債", "純資産"].includes(a.cat));
+  // 未消込の明細がある科目・補助科目だけを選べるようにする
+  const targets = usable.flatMap(a => [...a.subs.map(s => [a, s.code, a.name + " / " + s.name]), [a, "", a.name + (a.subs.length ? " / 補助なし" : "")]])
+    .filter(([a, sub]) => openLines(data, a.code, sub).length || settlements().some(s => s.code === a.code && s.sub === sub));
+  const key = pick.code + "|" + pick.sub;
+  if (!targets.some(([a, sub]) => a.code + "|" + sub === key)) { pick.code = ""; pick.sub = ""; }
+  const list = pick.code ? openLines(data, pick.code, pick.sub) : [];
+  const side = (s, label) => `<div class="card"><b>${label}</b>${list.map((x, k) => x.l.side !== s ? "" : `<div class="pick" data-k="${k}">
+      <label class="chk"><input type="checkbox" aria-label="全額"><span>${slash(x.e.date)} ${esc(x.e.memo)}<br><span class="muted">${esc(counterName(x.e, x.l))}　未消込 ${yen(x.rest)}${x.rest < x.l.amt ? `(元の金額 ${yen(x.l.amt)})` : ""}</span></span></label>
+      <input class="amt" inputmode="numeric" placeholder="消込金額" aria-label="消込金額"></div>`).join("") || "<p class=muted>未消込の明細はありません</p>"}</div>`;
+  const done = settlements().filter(s => s.code === pick.code && s.sub === pick.sub).sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+  $("main").innerHTML = `<h2>消込</h2>
+    <p class="muted">全額はチェック、一部は消込金額を入力します。借方と貸方の消込金額が同じになると消し込めます。</p>
+    <label>科目<select id="target"><option value="">科目を選ぶ</option>${targets.map(([a, sub, label]) => `<option value="${a.code}|${sub}" ${a.code === pick.code && sub === pick.sub ? "selected" : ""}>${esc(label)}</option>`).join("")}</select></label>
+    ${pick.code ? `${side("D", "借方")}${side("C", "貸方")}<p id="sum"></p><button class="primary" id="settle" disabled>消込</button>
+    <h3>消込の履歴</h3>${done.map(s => `<div class="card row" data-sid="${s.id}"><span class="grow">${slash(s.date)}　${yen(s.total)}(${s.items.length}件)</span><button data-undo>解除</button></div>`).join("") || "<p class=muted>まだありません</p>"}` : ""}`;
+  $("#target").onchange = e => { [pick.code, pick.sub] = e.target.value ? e.target.value.split("|") : ["", ""]; say(""); render(); };
+  if (!pick.code) return;
+  const rows = [...document.querySelectorAll(".pick")].map(r => ({ x: list[r.dataset.k], box: r.querySelector("[type=checkbox]"), input: r.querySelector(".amt") }));
+  const read = () => rows.map(r => ({ ...r.x, amt: num(r.input.value) }));
+  const total = s => read().filter(x => x.l.side === s).reduce((t, x) => t + (x.amt || 0), 0);
+  const bad = () => read().some(x => Number.isNaN(x.amt) || x.amt < 0 || x.amt > x.rest);
+  const sum = () => {
+    const d = total("D"), c = total("C");
+    $("#sum").textContent = bad() ? "消込金額は、未消込の金額以下の整数で入力してください" : `借方 ${yen(d)} / 貸方 ${yen(c)} / 差額 ${yen(d - c)}`;
+    $("#settle").disabled = bad() || !d || d !== c;
+  };
+  rows.forEach(r => {
+    r.box.onchange = () => { r.input.value = r.box.checked ? r.x.rest : ""; sum(); };
+    r.input.oninput = () => { r.box.checked = num(r.input.value) === r.x.rest; sum(); };
+  });
+  sum();
+  $("#settle").onclick = async () => {
+    const items = read().filter(x => x.amt > 0);
+    const { code, sub } = pick;
+    const ok = await commit(d => {
+      d.settlements ??= [];
+      // 読み込み直した内容でも金額が足りることを確かめる
+      const now = openLines(d, code, sub);
+      if (items.some(x => !now.some(y => y.e.no === x.e.no && y.i === x.i && y.rest >= x.amt))) throw new Error("明細の内容が変わっています。読み込み直してください");
+      d.nextSettle ??= 1;
+      d.settlements.push({ id: d.nextSettle++, code, sub, date: items.map(x => x.e.date).sort().at(-1), total: total("D"), items: items.map(x => ({ no: x.e.no, i: x.i, amt: x.amt })) });
+    });
+    if (ok) render();
+  };
+  document.querySelectorAll("[data-undo]").forEach(b => b.onclick = async () => {
+    const id = Number(b.closest("[data-sid]").dataset.sid);
+    if (!confirm("この消込を解除します")) return;
+    if (await commit(d => { d.settlements = d.settlements.filter(s => s.id !== id); })) render();
+  });
+}
+// 相手側の科目名(2行以上なら諸口)
+function counterName(e, line) {
+  const other = e.lines.filter(l => l.side !== line.side);
+  return other.length > 1 ? "諸口" : [acc(other[0]?.code)?.name, subName(other[0]?.code, other[0]?.sub)].filter(Boolean).join(" / ");
 }
 
 /* ---------- 科目管理 ---------- */
@@ -627,6 +714,7 @@ function viewOpening() {
         lines.push({ side: diff > 0 ? "C" : "D", code, sub: "", amt: Math.abs(diff) });
       }
       const i = d.entries.findIndex(e => e.opening);
+      if (i >= 0 && (d.settlements ?? []).some(s => s.items.some(x => x.no === d.entries[i].no))) throw new Error("期首残高に消込があります。先に「消込」タブで解除してください");
       const entry = { no: i >= 0 ? d.entries[i].no : d.nextNo++, date: START, memo: "期首残高", opening: true, lines };
       if (i >= 0) d.entries.splice(i, 1);
       if (lines.length) d.entries.push(entry);
